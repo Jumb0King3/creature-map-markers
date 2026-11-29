@@ -13,9 +13,10 @@ namespace CreatureMarkers
         public const int Villagers = 4;
         public const int Critters = 5;
         public const int Pets = 6;
-        public const int Count = 7;
+        public const int Projectiles = 7;
+        public const int Count = 8;
 
-        public static readonly string[] Keys = { "monsters", "predators", "animals", "traders", "villagers", "critters", "pets" };
+        public static readonly string[] Keys = { "monsters", "predators", "animals", "traders", "villagers", "critters", "pets", "projectiles" };
     }
 
     /// <summary>Server settings: ModConfig/CreatureMarkersServerConfig.json.</summary>
@@ -54,6 +55,21 @@ namespace CreatureMarkers
         /// <summary>Creature codes counted as small critters (sent only when ShowCritters is on).</summary>
         public string[] CritterCodes = { "butterfly", "fish", "moth", "firefly", "bee", "dragonfly" };
 
+        /// <summary>Show arrows, spears and other thrown weapons lying in the world (stuck in the ground, a wall or a creature).</summary>
+        public bool ShowProjectiles = true;
+
+        /// <summary>Each player only sees the arrows and thrown weapons they shot or threw themselves.</summary>
+        public bool ProjectilesOnlyOwn = true;
+
+        /// <summary>Also show arrows and throwing weapons lying on the ground as dropped items.</summary>
+        public bool IncludeDroppedWeapons = true;
+
+        /// <summary>
+        /// Item codes counted as arrows and throwing weapons when they lie on the ground as dropped items
+        /// ("arrow" matches arrow-flint, arrow-copper, ...). Spears and arrows are also found by their item class.
+        /// </summary>
+        public string[] ProjectileItemCodes = { "arrow", "spear", "javelin", "throwingknife", "throwingaxe", "tomahawk", "bolt", "dart", "boomerang" };
+
         /// <summary>Anything this many blocks or more below the original terrain surface counts as underground.</summary>
         public int UndergroundDepth = 3;
 
@@ -76,6 +92,7 @@ namespace CreatureMarkers
             if (PetCodes == null) PetCodes = new string[0];
             if (CritterCodes == null) CritterCodes = new string[0];
             if (ExcludeCodes == null) ExcludeCodes = new string[0];
+            if (ProjectileItemCodes == null) ProjectileItemCodes = new string[0];
         }
     }
 
@@ -92,6 +109,7 @@ namespace CreatureMarkers
         public string VillagerColorHex = "#4FB4FF";
         public string CritterColorHex = "#B98CFF";
         public string PetColorHex = "#FF7EC8";
+        public string ProjectileColorHex = "#3FE0D0";
         public string BorderColorHex = "#141414";
 
         /// <summary>Draw a small health bar under creature markers.</summary>
@@ -122,6 +140,7 @@ namespace CreatureMarkers
                 case CreatureCategory.Traders: return TraderColorHex;
                 case CreatureCategory.Villagers: return VillagerColorHex;
                 case CreatureCategory.Pets: return PetColorHex;
+                case CreatureCategory.Projectiles: return ProjectileColorHex;
                 default: return CritterColorHex;
             }
         }
@@ -136,6 +155,7 @@ namespace CreatureMarkers
                 case CreatureCategory.Traders: TraderColorHex = hex; break;
                 case CreatureCategory.Villagers: VillagerColorHex = hex; break;
                 case CreatureCategory.Pets: PetColorHex = hex; break;
+                case CreatureCategory.Projectiles: ProjectileColorHex = hex; break;
                 default: CritterColorHex = hex; break;
             }
         }

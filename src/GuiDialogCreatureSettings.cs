@@ -21,7 +21,7 @@ namespace CreatureMarkers
         private string sizeText, filterText;
         private bool showBars, barsOnlyHurt, trackingLine, onlyMatches, onlyMyLevel;
         private string intervalText, distanceText;
-        private bool adminOnly, showCritters, autoPredators;
+        private bool adminOnly, showCritters, autoPredators, showProjectiles, projectilesOnlyOwn;
 
         // Ignore text-change events while the window fills in its own values.
         private bool composing;
@@ -30,7 +30,7 @@ namespace CreatureMarkers
         private static readonly int[] ColorOrder =
         {
             CreatureCategory.Monsters, CreatureCategory.Predators, CreatureCategory.Animals, CreatureCategory.Pets,
-            CreatureCategory.Traders, CreatureCategory.Villagers, CreatureCategory.Critters
+            CreatureCategory.Traders, CreatureCategory.Villagers, CreatureCategory.Critters, CreatureCategory.Projectiles
         };
 
         public GuiDialogCreatureSettings(ICoreClientAPI capi, CreatureMarkersMod mod) : base(capi)
@@ -58,6 +58,8 @@ namespace CreatureMarkers
             adminOnly = s.AdminOnly;
             showCritters = s.ShowCritters;
             autoPredators = s.AutoDetectPredators;
+            showProjectiles = s.ShowProjectiles;
+            projectilesOnlyOwn = s.ProjectilesOnlyOwn;
 
             Compose();
             TryOpen();
@@ -140,6 +142,9 @@ namespace CreatureMarkers
                 AddToggleRow(composer, right, y, toggleLabelWidth, Lang.Get("creaturemarkers:gui-critters"), showCritters, () => { showCritters = !showCritters; Compose(); return true; }, "critters", textFont);
                 y += rowHeight;
                 AddToggleRow(composer, 0, y, toggleLabelWidth, Lang.Get("creaturemarkers:gui-auto-predators"), autoPredators, () => { autoPredators = !autoPredators; Compose(); return true; }, "autopred", textFont);
+                AddToggleRow(composer, right, y, toggleLabelWidth, Lang.Get("creaturemarkers:gui-projectiles"), showProjectiles, () => { showProjectiles = !showProjectiles; Compose(); return true; }, "projectiles", textFont);
+                y += rowHeight;
+                AddToggleRow(composer, right, y, toggleLabelWidth, Lang.Get("creaturemarkers:gui-projectiles-own"), projectilesOnlyOwn, () => { projectilesOnlyOwn = !projectilesOnlyOwn; Compose(); return true; }, "projectilesown", textFont);
                 y += rowHeight + 6;
             }
 
@@ -260,8 +265,9 @@ namespace CreatureMarkers
 
                 CreatureSettingsPacket s = mod.ServerSettings;
                 bool changed = interval != s.UpdateIntervalMs || distance != s.MaxDistance || adminOnly != s.AdminOnly
-                    || showCritters != s.ShowCritters || autoPredators != s.AutoDetectPredators;
-                if (changed) mod.SendServerSettings(interval, distance, adminOnly, showCritters, autoPredators);
+                    || showCritters != s.ShowCritters || autoPredators != s.AutoDetectPredators
+                    || showProjectiles != s.ShowProjectiles || projectilesOnlyOwn != s.ProjectilesOnlyOwn;
+                if (changed) mod.SendServerSettings(interval, distance, adminOnly, showCritters, autoPredators, showProjectiles, projectilesOnlyOwn);
             }
 
             TryClose();

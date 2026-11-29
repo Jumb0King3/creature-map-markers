@@ -14,7 +14,7 @@ namespace CreatureMarkers
     /// Draws one kind of creature on the world map and minimap. Each kind is its own layer,
     /// so it can be switched on or off in the map's layer list.
     /// Shapes: monsters = diamond, predators = triangle, animals = circle, traders = square,
-    /// villagers = rounded square, pets = heart, critters = small circle.
+    /// villagers = rounded square, pets = heart, critters = small circle, arrows and thrown weapons = arrow.
     /// Left-click a marker to track it (Shift + left-click puts a waypoint on it).
     /// </summary>
     public abstract class CreatureMapLayerBase : MapLayer
@@ -97,6 +97,7 @@ namespace CreatureMarkers
                 {
                     if (c.Category != CategoryId || !c.HasPosition) continue;
                     if (!mod.OnMyLevel(c)) continue;
+                    if (mod.ProjectileGone(c)) continue;
                     bool match = !filtering || mod.MatchesFilter(c);
                     if (filtering && !match && cfg.FilterOnlyMatches) continue;
                     if ((pass == 0) == (filtering && match)) continue;
@@ -124,7 +125,7 @@ namespace CreatureMarkers
 
             // The tracked creature: always visible (held on the map edge when off-screen), with a ring and a line from you.
             KnownCreature tracked = mod.Tracked;
-            if (tracked != null && tracked.Category == CategoryId && tracked.HasPosition)
+            if (tracked != null && tracked.Category == CategoryId && tracked.HasPosition && !mod.ProjectileGone(tracked))
             {
                 Entity live;
                 Vec3d pos = PositionOf(tracked, out live);
@@ -241,7 +242,11 @@ namespace CreatureMarkers
 
                 string name = string.IsNullOrEmpty(c.Name) ? "?" : c.Name;
                 List<string> details = new List<string>();
-                if (!string.IsNullOrEmpty(c.Owner)) details.Add(c.Owner == "?" ? Lang.Get("creaturemarkers:tamed") : Lang.Get("creaturemarkers:owned-by", c.Owner));
+                if (c.Category == CreatureCategory.Projectiles)
+                {
+                    if (!string.IsNullOrEmpty(c.Owner) && c.Owner != "?") details.Add(Lang.Get("creaturemarkers:fired-by", c.Owner));
+                }
+                else if (!string.IsNullOrEmpty(c.Owner)) details.Add(c.Owner == "?" ? Lang.Get("creaturemarkers:tamed") : Lang.Get("creaturemarkers:owned-by", c.Owner));
                 if (maxHealth > 0) details.Add(Lang.Get("creaturemarkers:health", FormatHp(health), FormatHp(maxHealth)));
                 if (myPos != null) details.Add(Lang.Get("creaturemarkers:blocks-away", (int)Math.Round(myPos.DistanceTo(pos))));
                 if (c.Id == mod.TrackedId) details.Add(Lang.Get("creaturemarkers:tracking"));
@@ -378,6 +383,7 @@ namespace CreatureMarkers
             {
                 if (c.Category != CategoryId || !c.HasPosition) continue;
                 if (!mod.OnMyLevel(c)) continue;
+                if (mod.ProjectileGone(c)) continue;
                 bool tracked = c.Id == mod.TrackedId;
                 if (filtering && cfg.FilterOnlyMatches && !tracked && !mod.MatchesFilter(c)) continue;
 
@@ -509,6 +515,16 @@ namespace CreatureMarkers
                         ctx.MoveTo(c, c + r * 0.9);
                         ctx.CurveTo(c - r * 1.5, c - r * 0.1, c - r * 0.55, c - r * 1.15, c, c - r * 0.35);
                         ctx.CurveTo(c + r * 0.55, c - r * 1.15, c + r * 1.5, c - r * 0.1, c, c + r * 0.9);
+                        ctx.ClosePath();
+                        break;
+                    case CreatureCategory.Projectiles:  // arrow pointing up
+                        ctx.MoveTo(c, c - r);
+                        ctx.LineTo(c + r * 0.8, c - r * 0.05);
+                        ctx.LineTo(c + r * 0.3, c - r * 0.05);
+                        ctx.LineTo(c + r * 0.3, c + r);
+                        ctx.LineTo(c - r * 0.3, c + r);
+                        ctx.LineTo(c - r * 0.3, c - r * 0.05);
+                        ctx.LineTo(c - r * 0.8, c - r * 0.05);
                         ctx.ClosePath();
                         break;
                     default:                            // animals and critters: circle
@@ -648,5 +664,11 @@ namespace CreatureMarkers
     {
         public CritterMapLayer(ICoreAPI api, IWorldMapManager mapSink) : base(api, mapSink) { }
         protected override int CategoryId => CreatureCategory.Critters;
+    }
+
+    public class ProjectileMapLayer : CreatureMapLayerBase
+    {
+        public ProjectileMapLayer(ICoreAPI api, IWorldMapManager mapSink) : base(api, mapSink) { }
+        protected override int CategoryId => CreatureCategory.Projectiles;
     }
 }

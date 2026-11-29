@@ -49,6 +49,9 @@ namespace CreatureMarkers
         public float Health;
         public bool Underground;
 
+        /// <summary>Arrows and thrown weapons: the player who shot or threw it (server only, not sent). Null if not known.</summary>
+        public string OwnerUid;
+
         /// <summary>Everything in CreatureInfo, joined: if it changes, the info is sent again.</summary>
         public string InfoSignature;
     }
@@ -105,6 +108,10 @@ namespace CreatureMarkers
         /// <summary>The creature being tracked (clicked on the map), or 0.</summary>
         public long TrackedId { get; private set; }
 
+        /// <summary>The kind of thing being tracked, so the "lost" message can say an arrow was picked up.</summary>
+        private int trackedCategory = -1;
+        private string trackedName;
+
         /// <summary>Raised when colours, size or search change, so the map redraws.</summary>
         public event Action ConfigChanged;
 
@@ -125,6 +132,9 @@ namespace CreatureMarkers
         private bool loggedFirstCount;
         private readonly Dictionary<string, PlayerSendState> sendStates = new Dictionary<string, PlayerSendState>();
 
+        /// <summary>Who shot or threw each arrow/weapon seen so far (player uid, or "" for a creature), kept while it exists.</summary>
+        private readonly Dictionary<long, string> projectileOwners = new Dictionary<long, string>();
+
         public override bool ShouldLoad(EnumAppSide forSide)
         {
             return true;
@@ -142,6 +152,7 @@ namespace CreatureMarkers
             if (mapManager != null)
             {
                 // Below the player markers (0.75), monsters drawn last so they sit on top.
+                mapManager.RegisterMapLayer<ProjectileMapLayer>("creaturemarkers-projectiles", 0.595);
                 mapManager.RegisterMapLayer<CritterMapLayer>("creaturemarkers-critters", 0.60);
                 mapManager.RegisterMapLayer<AnimalMapLayer>("creaturemarkers-animals", 0.61);
                 mapManager.RegisterMapLayer<PetMapLayer>("creaturemarkers-pets", 0.615);
@@ -178,6 +189,10 @@ namespace CreatureMarkers
                 .WithDescription(Lang.Get("creaturemarkers:cmd-desc"))
                 .RequiresPrivilege(Privilege.controlserver)
                 .HandleWith(OnReloadCommand);
+
+            // Arrows and thrown weapons appear and vanish in an instant (fired, picked up), so don't wait for the next update.
+            api.Event.OnEntitySpawn += OnEntityAddedOrRemoved;
+            api.Event.OnEntityDespawn += (entity, reason) => OnEntityAddedOrRemoved(entity);
 
             StartTicking();
             api.Logger.Notification("[creaturemarkers] Server side started, checking creatures every {0} ms (max distance {1}, admin only {2}, critters {3})",
@@ -231,19 +246,47 @@ namespace CreatureMarkers
             serverConfig.AdminOnly = packet.AdminOnly;
             serverConfig.ShowCritters = packet.ShowCritters;
             serverConfig.AutoDetectPredators = packet.AutoDetectPredators;
+            serverConfig.ShowProjectiles = packet.ShowProjectiles;
+            serverConfig.ProjectilesOnlyOwn = packet.ProjectilesOnlyOwn;
             serverConfig.Clamp();
             sapi.StoreModConfig(serverConfig, ServerConfigFile);
             ApplyServerSettingsChange();
 
             fromPlayer.SendMessage(GlobalConstants.GeneralChatGroup, Lang.Get("creaturemarkers:settings-saved"), EnumChatType.CommandSuccess);
-            sapi.Logger.Notification("[creaturemarkers] {0} changed server settings: every {1} ms, max distance {2}, admin only {3}, critters {4}, auto predators {5}",
-                fromPlayer.PlayerName, serverConfig.UpdateIntervalMs, serverConfig.MaxDistance, serverConfig.AdminOnly, serverConfig.ShowCritters, serverConfig.AutoDetectPredators);
+            sapi.Logger.Notification("[creaturemarkers] {0} changed server settings: every {1} ms, max distance {2}, admin only {3}, critters {4}, auto predators {5}, arrows & thrown weapons {6} (only own {7})",
+                fromPlayer.PlayerName, serverConfig.UpdateIntervalMs, serverConfig.MaxDistance, serverConfig.AdminOnly, serverConfig.ShowCritters, serverConfig.AutoDetectPredators,
+                serverConfig.ShowProjectiles, serverConfig.ProjectilesOnlyOwn);
         }
 
         private void StartTicking()
         {
             if (tickListenerId != 0) sapi.Event.UnregisterGameTickListener(tickListenerId);
             tickListenerId = sapi.Event.RegisterGameTickListener(OnServerTick, serverConfig.UpdateIntervalMs);
+        }
+
+        /// <summary>How soon after an arrow is fired or picked up the map is updated, in milliseconds.</summary>
+        private const int QuickUpdateDelayMs = 100;
+        private bool quickUpdatePending;
+
+        /// <summary>An arrow or thrown weapon was fired, dropped, picked up or broke: send an update straight away.</summary>
+        private void OnEntityAddedOrRemoved(Entity e)
+        {
+            if (e == null || quickUpdatePending || serverConfig == null || !serverConfig.ShowProjectiles) return;
+            if (e is EntityAgent) return;
+            bool relevant = e is IProjectile;
+            if (!relevant && serverConfig.IncludeDroppedWeapons)
+            {
+                EntityItem item = e as EntityItem;
+                try { relevant = item != null && IsThrowableWeapon(item.Itemstack); } catch (Exception) { relevant = false; }
+            }
+            if (!relevant) return;
+
+            quickUpdatePending = true;
+            sapi.Event.RegisterCallback(dt =>
+            {
+                quickUpdatePending = false;
+                OnServerTick(dt);
+            }, QuickUpdateDelayMs);
         }
 
         private bool MayView(IServerPlayer player)
@@ -262,7 +305,9 @@ namespace CreatureMarkers
                 MaxDistance = serverConfig.MaxDistance,
                 AdminOnly = serverConfig.AdminOnly,
                 ShowCritters = serverConfig.ShowCritters,
-                AutoDetectPredators = serverConfig.AutoDetectPredators
+                AutoDetectPredators = serverConfig.AutoDetectPredators,
+                ShowProjectiles = serverConfig.ShowProjectiles,
+                ProjectilesOnlyOwn = serverConfig.ProjectilesOnlyOwn
             }, player);
         }
 
@@ -285,9 +330,10 @@ namespace CreatureMarkers
                 loggedFirstCount = true;
                 int[] counts = new int[CreatureCategory.Count];
                 foreach (ScannedCreature c in all) if (c.Category >= 0 && c.Category < CreatureCategory.Count) counts[c.Category]++;
-                sapi.Logger.Notification("[creaturemarkers] Tracking {0} creatures for {1} player(s): {2} monsters, {3} predators, {4} animals, {5} traders, {6} villagers, {7} critters, {8} pets",
+                sapi.Logger.Notification("[creaturemarkers] Tracking {0} creatures for {1} player(s): {2} monsters, {3} predators, {4} animals, {5} traders, {6} villagers, {7} critters, {8} pets, {9} arrows & thrown weapons",
                     all.Count, receivers.Count, counts[CreatureCategory.Monsters], counts[CreatureCategory.Predators], counts[CreatureCategory.Animals],
-                    counts[CreatureCategory.Traders], counts[CreatureCategory.Villagers], counts[CreatureCategory.Critters], counts[CreatureCategory.Pets]);
+                    counts[CreatureCategory.Traders], counts[CreatureCategory.Villagers], counts[CreatureCategory.Critters], counts[CreatureCategory.Pets],
+                    counts[CreatureCategory.Projectiles]);
             }
 
             long now = sapi.World.ElapsedMilliseconds;
@@ -321,6 +367,10 @@ namespace CreatureMarkers
 
                 foreach (ScannedCreature c in all)
                 {
+                    // Arrows and thrown weapons: by default each player only sees their own (unknown shooter: everyone sees it).
+                    if (c.Category == CreatureCategory.Projectiles && serverConfig.ProjectilesOnlyOwn
+                        && c.OwnerUid != null && c.OwnerUid != receiver.PlayerUID) continue;
+
                     if (serverConfig.MaxDistance > 0)
                     {
                         double dx = c.X - px, dz = c.Z - pz;
@@ -445,9 +495,20 @@ namespace CreatureMarkers
         private List<ScannedCreature> CollectCreatures()
         {
             List<ScannedCreature> list = new List<ScannedCreature>();
+            HashSet<long> projectilesSeen = new HashSet<long>();
             foreach (Entity e in LoadedEntities())
             {
                 if (e == null || !e.Alive) continue;
+                if (serverConfig.ShowProjectiles && !(e is EntityAgent))
+                {
+                    ScannedCreature p = ScanProjectile(e);
+                    if (p != null)
+                    {
+                        list.Add(p);
+                        projectilesSeen.Add(p.Id);
+                    }
+                    continue;
+                }
                 if (!(e is EntityAgent)) continue;      // skips dropped items, arrows, boats, falling blocks
                 if (e is EntityPlayer) continue;        // players are shown by the game and Far Player Map Markers
 
@@ -480,7 +541,155 @@ namespace CreatureMarkers
                     InfoSignature = category + "|" + name + "|" + owner + "|" + maxHealth.ToString(CultureInfo.InvariantCulture)
                 });
             }
+
+            // Forget the shooters of arrows that are gone (picked up, broken or despawned).
+            if (projectileOwners.Count > 0)
+            {
+                List<long> gone = new List<long>();
+                foreach (long id in projectileOwners.Keys) if (!projectilesSeen.Contains(id)) gone.Add(id);
+                foreach (long id in gone) projectileOwners.Remove(id);
+            }
             return list;
+        }
+
+        // ---------------- Arrows and thrown weapons ----------------
+
+        /// <summary>
+        /// An arrow, spear or other thrown weapon in the world, or null if the entity isn't one.
+        /// Fired ones are found through the game's IProjectile (works for any mod's projectiles);
+        /// arrows and throwing weapons lying around as dropped items are found by their item.
+        /// Projectiles shot by creatures (not players) are left out.
+        /// </summary>
+        private ScannedCreature ScanProjectile(Entity e)
+        {
+            ItemStack stack = null;
+            string ownerUid = null;
+            string ownerName = null;
+            bool stuck = false;
+
+            IProjectile proj = e as IProjectile;
+            if (proj != null)
+            {
+                try { stack = proj.ProjectileStack; } catch (Exception) { }
+                try { stuck = proj.Stuck; } catch (Exception) { }
+
+                string known;
+                if (!projectileOwners.TryGetValue(e.EntityId, out known))
+                {
+                    known = ShooterUid(e, proj);
+                    if (known != null) projectileOwners[e.EntityId] = known;
+                }
+                if (known == "") return null;           // shot by a creature
+                ownerUid = known;
+            }
+            else
+            {
+                EntityItem item = e as EntityItem;
+                if (item == null || !serverConfig.IncludeDroppedWeapons) return null;
+                try { stack = item.Itemstack; } catch (Exception) { stack = null; }
+                if (!IsThrowableWeapon(stack)) return null;
+                try { ownerUid = item.ByPlayerUid; } catch (Exception) { ownerUid = null; }
+                if (string.IsNullOrEmpty(ownerUid)) ownerUid = null;
+                stuck = true;
+            }
+
+            if (ownerUid != null)
+            {
+                IPlayer owner = sapi.World.PlayerByUid(ownerUid);
+                ownerName = owner != null ? owner.PlayerName : null;
+            }
+
+            string name = null;
+            try { if (stack != null) name = stack.GetName(); } catch (Exception) { name = null; }
+            if (string.IsNullOrEmpty(name))
+            {
+                try { name = e.GetName(); } catch (Exception) { name = null; }
+            }
+            string code = stack != null && stack.Collectible != null && stack.Collectible.Code != null ? stack.Collectible.Code.ToString()
+                : (e.Code != null ? e.Code.ToString() : "?");
+            if (string.IsNullOrEmpty(name)) name = code;
+
+            return new ScannedCreature
+            {
+                Id = e.EntityId,
+                Code = code,
+                Name = name,
+                Category = CreatureCategory.Projectiles,
+                MaxHealth = 0,
+                Owner = ownerName,
+                OwnerUid = ownerUid,
+                X = e.Pos.X,
+                Y = e.Pos.Y,
+                Z = e.Pos.Z,
+                Health = 0,
+                Underground = IsUnderground(e.Pos.X, e.Pos.Y, e.Pos.Z),
+                InfoSignature = CreatureCategory.Projectiles + "|" + name + "|" + ownerName + "|" + (stuck ? "1" : "0")
+            };
+        }
+
+        /// <summary>
+        /// The uid of the player who shot or threw this, "" if a creature did, or null if it can't be told
+        /// (for example after a server restart, when the game no longer knows who fired it).
+        /// </summary>
+        private string ShooterUid(Entity e, IProjectile proj)
+        {
+            Entity by = null;
+            try { by = proj.FiredBy; } catch (Exception) { by = null; }
+
+            if (by == null)
+            {
+                long id = 0;
+                try
+                {
+                    if (e.Attributes != null) id = e.Attributes.GetLong("firedBy");
+                    if (id == 0 && e.WatchedAttributes != null) id = e.WatchedAttributes.GetLong("firedBy");
+                }
+                catch (Exception) { id = 0; }
+                if (id != 0)
+                {
+                    by = sapi.World.GetEntityById(id);
+                    if (by == null)
+                    {
+                        foreach (IPlayer player in sapi.World.AllPlayers)
+                        {
+                            if (player != null && player.Entity != null && player.Entity.EntityId == id) { by = player.Entity; break; }
+                        }
+                    }
+                }
+            }
+
+            if (by == null) return null;
+            EntityPlayer eplayer = by as EntityPlayer;
+            if (eplayer == null) return "";
+            string uid = eplayer.PlayerUID;
+            return string.IsNullOrEmpty(uid) ? null : uid;
+        }
+
+        /// <summary>True for arrows, spears and other throwing weapons, by item class or by code (ProjectileItemCodes).</summary>
+        private bool IsThrowableWeapon(ItemStack stack)
+        {
+            if (stack == null || stack.Collectible == null) return false;
+            if (stack.Class != EnumItemClass.Item) return false;     // blocks such as Purposeful Storage's arrow and spear racks
+
+            // The item's class or any class it is built on: ItemArrow, ItemSpear and mods' own (Primitive Survival's
+            // ItemFishingSpear and ItemSpearFromAttributes, Hive and Honey's bee arrows use ItemArrow, ...).
+            for (Type type = stack.Collectible.GetType(); type != null && type != typeof(object); type = type.BaseType)
+            {
+                string cls = type.Name;
+                if (cls.IndexOf("Arrow", StringComparison.OrdinalIgnoreCase) >= 0 || cls.IndexOf("Spear", StringComparison.OrdinalIgnoreCase) >= 0
+                    || cls.IndexOf("Javelin", StringComparison.OrdinalIgnoreCase) >= 0 || cls.IndexOf("Throw", StringComparison.OrdinalIgnoreCase) >= 0
+                    || cls.IndexOf("Boomerang", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            }
+
+            string path = stack.Collectible.Code != null && stack.Collectible.Code.Path != null ? stack.Collectible.Code.Path.ToLowerInvariant() : "";
+            foreach (string n in serverConfig.ProjectileItemCodes)
+            {
+                if (string.IsNullOrEmpty(n)) continue;
+                string w = n.ToLowerInvariant();
+                // Whole words only, so "spear" doesn't match "spearhead".
+                if (path == w || path.StartsWith(w + "-") || path.EndsWith("-" + w) || path.Contains("-" + w + "-")) return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -865,7 +1074,8 @@ namespace CreatureMarkers
         }
 
         /// <summary>Sends new server settings (admins only; the server checks).</summary>
-        public void SendServerSettings(int intervalMs, int maxDistance, bool adminOnly, bool showCritters, bool autoPredators)
+        public void SendServerSettings(int intervalMs, int maxDistance, bool adminOnly, bool showCritters, bool autoPredators,
+            bool showProjectiles, bool projectilesOnlyOwn)
         {
             if (clientChannel == null) return;
             clientChannel.SendPacket(new SaveCreatureSettingsPacket
@@ -874,7 +1084,9 @@ namespace CreatureMarkers
                 MaxDistance = maxDistance,
                 AdminOnly = adminOnly,
                 ShowCritters = showCritters,
-                AutoDetectPredators = autoPredators
+                AutoDetectPredators = autoPredators,
+                ShowProjectiles = showProjectiles,
+                ProjectilesOnlyOwn = projectilesOnlyOwn
             });
         }
 
@@ -901,7 +1113,8 @@ namespace CreatureMarkers
             string text = Lang.Get("creaturemarkers:status",
                 counts[CreatureCategory.Monsters], counts[CreatureCategory.Predators], counts[CreatureCategory.Animals],
                 counts[CreatureCategory.Traders], counts[CreatureCategory.Villagers], counts[CreatureCategory.Critters], counts[CreatureCategory.Pets],
-                ClientConfig.ShowHealthBars ? Lang.Get("creaturemarkers:on") : Lang.Get("creaturemarkers:off"));
+                ClientConfig.ShowHealthBars ? Lang.Get("creaturemarkers:on") : Lang.Get("creaturemarkers:off"),
+                counts[CreatureCategory.Projectiles]);
             if (ClientConfig.OnlyMyLevel) text += " " + Lang.Get(PlayerUnderground ? "creaturemarkers:status-level-under" : "creaturemarkers:status-level-surface");
             if (FilterActive) text += " " + Lang.Get("creaturemarkers:status-search", ClientConfig.Filter, matches);
             KnownCreature tracked = Tracked;
@@ -1040,6 +1253,24 @@ namespace CreatureMarkers
             get { return LastPacketMs >= 0 && capi != null && capi.World.ElapsedMilliseconds - LastPacketMs <= StaleAfterMs; }
         }
 
+        /// <summary>Within this many blocks the game itself has the entity loaded, so its absence means it's gone.</summary>
+        private const double LocalRange = 48;
+
+        /// <summary>
+        /// True for an arrow or thrown weapon close to you that your game no longer has: it was just picked up or
+        /// broke, so it's hidden at once instead of waiting for the server's next update.
+        /// </summary>
+        public bool ProjectileGone(KnownCreature c)
+        {
+            if (c == null || c.Category != CreatureCategory.Projectiles || capi == null) return false;
+            if (capi.World.Player == null || capi.World.Player.Entity == null) return false;
+            Entity live = capi.World.GetEntityById(c.Id);
+            if (live != null && live.Alive) return false;
+            Entity me = capi.World.Player.Entity;
+            double dx = c.X - me.Pos.X, dy = c.Y - me.Pos.Y, dz = c.Z - me.Pos.Z;
+            return dx * dx + dy * dy + dz * dz < LocalRange * LocalRange;
+        }
+
         // ---------------- Search ----------------
 
         public bool FilterActive { get { return filterTerms.Length > 0; } }
@@ -1111,6 +1342,8 @@ namespace CreatureMarkers
                 return;
             }
             TrackedId = c.Id;
+            trackedCategory = c.Category;
+            trackedName = c.Name;
             trackedMissingSinceMs = -1;
             capi.ShowChatMessage(Lang.Get("creaturemarkers:track-started", c.Name));
         }
@@ -1118,8 +1351,14 @@ namespace CreatureMarkers
         public void StopTracking(bool lost)
         {
             KnownCreature c = Tracked;
-            if (lost && TrackedId != 0) capi.ShowChatMessage(Lang.Get("creaturemarkers:track-lost", c != null ? c.Name : "?"));
+            if (lost && TrackedId != 0)
+            {
+                string key = trackedCategory == CreatureCategory.Projectiles ? "creaturemarkers:track-lost-projectile" : "creaturemarkers:track-lost";
+                capi.ShowChatMessage(Lang.Get(key, c != null ? c.Name : (trackedName ?? "?")));
+            }
             TrackedId = 0;
+            trackedCategory = -1;
+            trackedName = null;
             trackedMissingSinceMs = -1;
         }
 

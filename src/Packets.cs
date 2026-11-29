@@ -52,6 +52,8 @@ namespace CreatureMarkers
         public bool AdminOnly;
         public bool ShowCritters;
         public bool AutoDetectPredators;
+        public bool ShowProjectiles;
+        public bool ProjectilesOnlyOwn;
     }
 
     /// <summary>New server settings from an admin's settings window. Client to server.</summary>
@@ -63,5 +65,7 @@ namespace CreatureMarkers
         public bool AdminOnly;
         public bool ShowCritters;
         public bool AutoDetectPredators;
+        public bool ShowProjectiles;
+        public bool ProjectilesOnlyOwn;
     }
 }

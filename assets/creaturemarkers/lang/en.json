@@ -14,7 +14,7 @@
   "size-set": "Creature marker size set to {0}",
   "reload-desc": "Reload your colours from CreatureMarkersConfig.json",
   "client-reloaded": "Creature Map Markers colours reloaded",
-  "status": "On your map: {0} monsters, {1} predators, {2} animals, {3} traders, {4} villagers/NPCs, {5} critters, {6} pets. Health bars: {7}",
+  "status": "On your map: {0} monsters, {1} predators, {2} animals, {3} traders, {4} villagers/NPCs, {5} critters, {6} pets, {8} arrows & thrown weapons. Health bars: {7}",
   "game:maplayer-creaturemarkers-monsters": "Monsters",
   "game:maplayer-creaturemarkers-predators": "Predators",
   "game:maplayer-creaturemarkers-animals": "Animals",
@@ -84,5 +84,11 @@
   "status-level-under": "You're underground: showing underground creatures.",
   "status-level-surface": "You're on the surface: showing surface creatures.",
   "waypoint-desc": "Put a waypoint on the creature you are tracking",
-  "waypoint-none": "Not tracking a creature. Click one on the map first."
+  "waypoint-none": "Not tracking a creature. Click one on the map first.",
+  "layer-projectiles": "Arrows & thrown weapons",
+  "game:maplayer-creaturemarkers-projectiles": "Arrows & thrown weapons",
+  "fired-by": "from {0}",
+  "track-lost-projectile": "{0} is gone (picked up, broken or out of the loaded area)",
+  "gui-projectiles": "Arrows & thrown weapons",
+  "gui-projectiles-own": "Players only see their own"
 }
